@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>מערכת הזנת תוצאות בדיקה (קובץ יחיד)</title>
+    <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+    <style>
+        /* CSS כללי */
+        body { font-family: Arial, sans-serif; background-color: #f0f0f8; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; flex-direction: column; }
+        .view-container { 
+            background: #ffffff; padding: 30px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1); 
+            width: 100%; max-width: 450px; margin-bottom: 20px; 
+            /* מסתיר את כל העמודים בהתחלה */
+            display: none; 
+        }
+        h1, h2 { text-align: center; color: #333; }
+        input[type="text"], input[type="password"], input[type="date"], select { width: 100%; padding: 10px; margin: 10px 0; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+        button { width: 100%; padding: 10px; background-color: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer; margin-top: 15px; font-size: 16px; }
+        button:hover { background-color: #0056b3; }
+        #loginError { color: red; text-align: center; margin-top: 10px; }
+        
+        /* עיצוב ברקוד ותצוגת תוצאה */
+        #resultView h1 { color: #008000; }
+        #barcodeContainer { margin: 20px auto; text-align: center; }
+        #barcode { margin: 10px auto; display: block; }
+        .details { background-color: #f0f8f0; padding: 15px; border-radius: 5px; margin-top: 20px; }
+        .result-box { padding: 15px; border-radius: 5px; margin-top: 15px; }
+        .positive { border: 2px solid red; background-color: #ffeeee; }
+        .negative { border: 2px solid green; background-color: #eeffee; }
+
+        /* אזהרת אבטחה */
+        #securityWarning { background-color: #ffdddd; color: #cc0000; padding: 10px; border-radius: 5px; text-align: center; margin-bottom: 20px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div id="loginView" class="view-container">
+        <h1>מערכת הזנת נתונים</h1>
+        <h2>כניסת בודק</h2>
+        <form id="loginForm">
+            <label for="username">שם משתמש:</label>
+            <input type="text" id="username" name="username" required>
+            <label for="password">סיסמה:</label>
+            <input type="password" id="password" name="password" required>
+            <button type="submit">התחבר</button>
+            <p id="loginError" style="display: none;">שם משתמש או סיסמה שגויים.</p>
+        </form>
+    </div>
+
+    <div id="dataEntryView" class="view-container">
+        <h1>הזנת תוצאות הנבדק</h1>
+        <p>מזין נוכחי: <span id="testerName"></span></p>
+        <form id="dataEntryForm">
+            <label for="name">שם הנבדק:</label>
+            <input type="text" id="name" name="name" required>
+            <label for="id">תעודת זהות:</label>
+            <input type="text" id="id" name="id" pattern="\d{9}" title="תעודת הזהות חייבת להכיל 9 ספרות" required>
+            <label for="result">תוצאה:</label>
+            <select id="result" name="result" required>
+                <option value="">-- בחר תוצאה --</option>
+                <option value="חיובי">חיובי</option>
+                <option value="שלילי">שלילי</option>
+            </select>
+            <label for="date">תאריך הבדיקה:</label>
+            <input type="date" id="date" name="date" required>
+            <button type="submit">שלח נתונים והצג ברקוד</button>
+        </form>
+        <p style="text-align: center; margin-top: 15px;"><a href="javascript:showView('viewerView')">מעבר לבדיקת תוצאה</a></p>
+    </div>
+
+    <div id="resultView" class="view-container">
+        <h1>✅ נתוני הבדיקה נשמרו בהצלחה!</h1>
+        <p>תעודת הזהות של הנבדק נשמרה **באחסון המקומי** של מחשב זה.</p>
+        
+        <h2>ברקוד לסריקה</h2>
+        <div id="barcodeContainer">
+            <svg id="barcode"></svg>
+        </div>
+        <div class="details">
+            <p>תעודת זהות שנשמרה: <span id="savedId">...</span></p>
+        </div>
+
+        <button onclick="showView('dataEntryView')">הזן נבדק נוסף</button>
+        <button style="background-color: #28a745;" onclick="showView('viewerView')">מעבר לבדיקת התוצאה</button>
+    </div>
+    
+    <div id="viewerView" class="view-container">
+        <h1>בדיקת תוצאה</h1>
+        <p>הקלד את תעודת הזהות (או סרוק את הברקוד) כדי לקבל את התוצאה.</p>
+        
+        <input type="text" id="scanId" placeholder="הקלד תעודת זהות (9 ספרות)">
+        <button id="checkResultBtn">בדיקת תוצאה</button>
+        
+        <div id="viewerOutput"></div>
+        <button style="margin-top: 25px; background-color: #6c757d;" onclick="showView('loginView')">חזור לדף הבית / התחברות</button>
+    </div>
+
+
+    <script>
+	// --- Handle QR / barcode scan via URL ---
+const params = new URLSearchParams(window.location.search);
+const scannedId = params.get("id");
+const view = params.get("view");
+
+if (view === "viewer" && scannedId) {
+    showView("viewerView");
+    document.getElementById("scanId").value = scannedId;
+    document.getElementById("checkResultBtn").click();
+} else {
+    showView("loginView");
+}
+
+        // *** נתוני אימות לדוגמה (גלויים בקוד) ***
+        const VALID_USERNAME = "tester1";
+        const VALID_PASSWORD = "123";
+        const STORAGE_KEY = 'test_results_data';
+
+        // --- פונקציות עזר ---
+
+        // פונקציה להצגת מצב צפייה ספציפי
+        function showView(viewId) {
+            document.querySelectorAll('.view-container').forEach(view => {
+                view.style.display = 'none';
+            });
+            document.getElementById(viewId).style.display = 'block';
+        }
+
+        // פונקציות LocalStorage
+        function loadResults() {
+            const storedData = localStorage.getItem(STORAGE_KEY);
+            return storedData ? JSON.parse(storedData) : {};
+        }
+        
+        function saveResult(resultData) {
+            const results = loadResults();
+            const id = resultData.id;
+
+            if (results[id]) {
+                throw new Error("תעודת זהות זו כבר קיימת באחסון המקומי.");
+            }
+            results[id] = resultData;
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(results));
+        }
+
+        // --- לוגיקה כללית ---
+
+        // 1. לוגיקת אימות (LoginView)
+        document.getElementById('loginForm').addEventListener('submit', function(event) {
+            event.preventDefault(); 
+            const usernameInput = document.getElementById('username').value;
+            const passwordInput = document.getElementById('password').value;
+            const loginError = document.getElementById('loginError');
+
+            // *** האימות הגלוי כאן אינו מאובטח ***
+            if (usernameInput === VALID_USERNAME && passwordInput === VALID_PASSWORD) {
+                document.getElementById('testerName').textContent = usernameInput;
+                loginError.style.display = 'none';
+                document.getElementById('dataEntryForm').reset(); // איפוס טופס ההזנה
+                showView('dataEntryView'); // מעבר אוטומטי לדף ההזנה
+            } else {
+                loginError.style.display = 'block';
+            }
+        });
+
+        // 2. לוגיקת שמירת נתונים ומעבר לדף הברקוד (DataEntryView -> ResultView)
+        document.getElementById('dataEntryForm').addEventListener('submit', function(event) {
+            event.preventDefault(); 
+            const form = event.target;
+            const tester = document.getElementById('testerName').textContent;
+            const name = form.name.value;
+            const id = form.id.value;
+            const result = form.result.value; 
+            const date = form.date.value;
+            
+            // איפוס הודעות שגיאה
+            document.getElementById('viewerOutput').innerHTML = ''; 
+
+            const dataToSave = { tester, name, id, result, date, timestamp: new Date().toISOString() };
+            
+            try {
+                saveResult(dataToSave);
+                
+                // עדכון דף התוצאה והברקוד
+                document.getElementById('savedId').textContent = id;
+              const baseURL = window.location.origin + window.location.pathname;
+			const resultURL = `${baseURL}?view=viewer&id=${id}`;
+
+			JsBarcode("#barcode", resultURL, {
+			format: "CODE128",
+			displayValue: false
+			});
+
+                
+                showView('resultView'); // מעבר אוטומטי לדף הברקוד
+                document.getElementById('dataEntryForm').reset(); // איפוס טופס ההזנה
+
+            } catch (error) {
+                alert(`🛑 שגיאת שמירה: ${error.message}`);
+                // נשארים בדף ההזנה
+            }
+        });
+
+        // 3. לוגיקת בדיקת תוצאה (ViewerView)
+        document.getElementById('checkResultBtn').addEventListener('click', function() {
+            const scanId = document.getElementById('scanId').value.trim();
+            const viewerOutput = document.getElementById('viewerOutput');
+            viewerOutput.innerHTML = ''; 
+
+            if (scanId.length !== 9 || isNaN(scanId)) {
+                viewerOutput.innerHTML = '<p style="color: red;">אנא הזן תעודת זהות תקינה (9 ספרות).</p>';
+                return;
+            }
+            
+            const results = loadResults();
+            const res = results[scanId];
+
+            if (res) {
+                // הצגת הנתונים שנמצאו
+                const resultClass = res.result === 'חיובי' ? 'positive' : 'negative';
+                viewerOutput.innerHTML = `
+                    <div class="result-box ${resultClass}">
+                        <h3 style="text-align: center;">תוצאת הבדיקה</h3>
+                        <p><strong>שם:</strong> ${res.name}</p>
+                        <p><strong>תעודת זהות:</strong> ${res.id}</p>
+                        <p><strong>תאריך בדיקה:</strong> ${res.date}</p>
+                        <h2 style="text-align: center; color: ${res.result === 'חיובי' ? 'red' : 'green'};">
+                            תוצאה: ${res.result}
+                        </h2>
+                    </div>
+                `;
+            } else {
+                viewerOutput.innerHTML = `<p style="color: orange;">לא נמצאו תוצאות עבור ת"ז זו במחשב זה.</p>`;
+            }
+        });
+
+        // הצגת דף ההתחברות כברירת מחדל בטעינה
+        showView('loginView'); 
+    </script>
+
+</body>
+</html>
